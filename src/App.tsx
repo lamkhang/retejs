@@ -14,7 +14,7 @@ import './App.css'
 class TaskNode extends ClassicPreset.Node {
   constructor(public task: string) {
     super('Task')
-    this.addInput('input', new ClassicPreset.Input(socket))
+    this.addInput('input', new ClassicPreset.Input(socket, "T", true))
     this.addControl('task', new ClassicPreset.InputControl('text', { initial: task }))
     this.addOutput('task', new ClassicPreset.Output(socket))
   }
@@ -23,10 +23,11 @@ class TaskNode extends ClassicPreset.Node {
 class ConditionNode extends ClassicPreset.Node {
   constructor(public condition: string) {
     super('Condition')
-    this.addInput('condition', new ClassicPreset.Input(socket))
+    // Single input that can accept multiple connections from tasks
+    this.addInput('condition', new ClassicPreset.Input(socket, "C", true))
     this.addControl('condition', new ClassicPreset.InputControl('text', { initial: condition }))
-    this.addOutput('true', new ClassicPreset.Output(socket))
-    this.addOutput('false', new ClassicPreset.Output(socket))
+    this.addOutput('true', new ClassicPreset.Output(socket, "T"))
+    this.addOutput('false', new ClassicPreset.Output(socket, "F"))
   }
 }
 
@@ -57,23 +58,7 @@ function WorkflowEditor() {
 
     // Configure connection plugin with proper options for dragging connections
     const connection = new ConnectionPlugin<Schemes>({
-      createConnection: () => new ClassicPreset.Connection(socket, socket),
-      validateConnection: ({ source, target, sourceOutput, targetInput }) => {
-        // Prevent connecting to self
-        if (source === target) return false;
-
-        // Prevent connecting to already connected inputs
-        const targetNode = editor.getNode(target);
-        if (targetNode && targetNode.inputs[targetInput]) {
-          const connections = editor.getConnections();
-          const hasConnection = connections.some(conn =>
-            conn.target === target && conn.targetInput === targetInput
-          );
-          if (hasConnection) return false;
-        }
-
-        return true;
-      }
+      createConnection: () => new ClassicPreset.Connection(socket, socket)
     })
 
     const render = new ReactPlugin<Schemes>({
@@ -119,81 +104,43 @@ function WorkflowEditor() {
     }
   }, [])
 
-  // Create default nodes when the editor is ready
+  // Load saved workflow when the editor is ready
   useEffect(() => {
     if (!editorRef.current || !areaRef.current) return
 
-    // Only create default nodes if there are no nodes yet
-    if (nodes.length === 0) {
-      // Check if there are already nodes (from localStorage)
-      const savedWorkflow = localStorage.getItem('workflow')
-      if (savedWorkflow) {
-        try {
-          const workflowData = JSON.parse(savedWorkflow) as WorkflowData
-          if (workflowData.nodes.length > 0) {
-            // If there are saved nodes, load them instead of creating defaults
-            loadWorkflow(workflowData)
-            setWorkflowName(workflowData.name)
-            return
-          }
-        } catch (error) {
-          console.error('Failed to parse saved workflow:', error)
-        }
-      }
-
-      // Create a default task node
-      const taskNode1 = new TaskNode('Task 1')
-      editorRef.current.addNode(taskNode1)
-      areaRef.current.translate(taskNode1.id, { x: 200, y: 200 })
-
-      // Create a default condition node
-      const conditionNode = new ConditionNode('Condition')
-      editorRef.current.addNode(conditionNode)
-      areaRef.current.translate(conditionNode.id, { x: 500, y: 200 })
-      
-      // Create a second task node
-      const taskNode2 = new TaskNode('Task 2')
-      editorRef.current.addNode(taskNode2)
-      areaRef.current.translate(taskNode2.id, { x: 800, y: 200 })
-
-      // Connect first task output to condition input
+    // Check if there are saved nodes (from localStorage)
+    const savedWorkflow = localStorage.getItem('workflow')
+    if (savedWorkflow) {
       try {
-        const connection1 = new ClassicPreset.Connection(
-          taskNode1,
-          'task',
-          conditionNode,
-          'condition'
-        );
-        editorRef.current.addConnection(connection1);
-        console.log('First connection created:', connection1);
-        
-        // Connect condition 'true' output to second task input
-        const connection2 = new ClassicPreset.Connection(
-          conditionNode,
-          'true',
-          taskNode2,
-          'input'
-        );
-        editorRef.current.addConnection(connection2);
-        console.log('Second connection created:', connection2);
+        const workflowData = JSON.parse(savedWorkflow) as WorkflowData
+        if (workflowData.nodes.length > 0) {
+          // If there are saved nodes, load them
+          loadWorkflow(workflowData)
+          setWorkflowName(workflowData.name)
+        }
       } catch (error) {
-        console.error('Failed to create default connections:', error);
+        console.error('Failed to parse saved workflow:', error)
       }
-
-      // Update the nodes state
-      setNodes([taskNode1, conditionNode, taskNode2])
     }
-  }, [editorRef.current, areaRef.current, nodes.length, loadWorkflow, setWorkflowName])
+  }, [editorRef.current, areaRef.current, loadWorkflow, setWorkflowName])
 
   const addTaskNode = () => {
     if (!editorRef.current || !areaRef.current) return
 
     const node = new TaskNode('New Task')
-    const x = Math.random() * 600
-    const y = Math.random() * 400
 
+    // Create overlapping effect by positioning nodes close together with slight offsets
+    const baseX = 200 + (nodes.length * 20); // Stack horizontally with 20px offset
+    const baseY = 150 + (nodes.length * 15); // Stack vertically with 15px offset
+    console.log(node)
+    console.log(`Task node position: (${baseX}, ${baseY}) - Stack level: ${nodes.length}`)
+
+    // First add the node to the editor
     editorRef.current.addNode(node)
-    areaRef.current.translate(node.id, { x, y })
+
+    // Then translate it to the desired position
+    areaRef.current.translate(node.id, { x: baseX, y: baseY })
+
     setNodes(prev => [...prev, node])
   }
 
@@ -201,11 +148,19 @@ function WorkflowEditor() {
     if (!editorRef.current || !areaRef.current) return
 
     const node = new ConditionNode('New Condition')
-    const x = Math.random() * 600
-    const y = Math.random() * 400
 
+    // Create overlapping effect by positioning nodes close together with slight offsets
+    const baseX = 500 + (nodes.length * 20); // Stack horizontally with 20px offset
+    const baseY = 150 + (nodes.length * 15); // Stack vertically with 15px offset
+
+    console.log(`Condition node position: (${baseX}, ${baseY}) - Stack level: ${nodes.length}`)
+
+    // First add the node to the editor
     editorRef.current.addNode(node)
-    areaRef.current.translate(node.id, { x, y })
+
+    // Then translate it to the desired position
+    areaRef.current.translate(node.id, { x: baseX, y: baseY })
+
     setNodes(prev => [...prev, node])
   }
 
@@ -296,6 +251,44 @@ function WorkflowEditor() {
         <div className="editor-container" ref={containerRef}></div>
         <div className="sidebar">
           <NodeForm selectedNode={selectedNode} onUpdateNode={updateNodeData} />
+        </div>
+                                        <div className="connections-panel">
+          <h3>Connections</h3>
+          <div className="connections-list">
+            {editorRef.current && editorRef.current.getConnections().map((connection, index) => {
+              const sourceNode = editorRef.current?.getNode(connection.source as string);
+              const targetNode = editorRef.current?.getNode(connection.target as string);
+
+              // Get the actual input values from the node controls
+              let sourceValue = 'Unknown';
+              let targetValue = 'Unknown';
+
+              // Extract values based on node type
+              if (sourceNode instanceof TaskNode) {
+                sourceValue = sourceNode.controls['task']?.value || 'No Task';
+              } else if (sourceNode instanceof ConditionNode) {
+                sourceValue = sourceNode.controls['condition']?.value || 'No Condition';
+              }
+
+              if (targetNode instanceof TaskNode) {
+                targetValue = targetNode.controls['task']?.value || 'No Task';
+              } else if (targetNode instanceof ConditionNode) {
+                targetValue = targetNode.controls['condition']?.value || 'No Condition';
+              }
+
+              return (
+                <div key={index} className="connection-item">
+                  <span className="source-node">
+                    {sourceValue}
+                  </span>
+                  <span className="connection-arrow">→</span>
+                  <span className="target-node">
+                    {targetValue}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 
